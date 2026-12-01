@@ -1,0 +1,21 @@
+{
+  "name": "vice-git",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Git module for Vice: a visual git client — changes with line staging, commit graph, branches, stashes, conflicts and undo.",
+  "author": "HeavyWorks Games",
+  "main": "backend.js",
+  "scripts": {
+    "test": "node --test",
+    "build:ui": "node ui-src/build.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
