@@ -19,6 +19,30 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
   const [amend, setAmend] = useState(false);
   const [busy, setBusy] = useState(false);
   const diffKey = useRef(0);
+  // the Unstaged / Staged split: drag the line between them (Staged starts smaller)
+  const [ratio, setRatio] = useState(() => {
+    const v = Number(localStorage.getItem('vice-git:lists-ratio'));
+    return v > 0.1 && v < 0.9 ? v : 0.7;
+  });
+  const listsRef = useRef(null);
+  const startSplit = (e) => {
+    e.preventDefault();
+    const box = listsRef.current.getBoundingClientRect();
+    let r = ratio;
+    const move = (ev) => {
+      r = Math.min(0.88, Math.max(0.12, (ev.clientY - box.top) / box.height));
+      setRatio(r);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('row-resizing');
+      localStorage.setItem('vice-git:lists-ratio', String(r));
+    };
+    document.body.classList.add('row-resizing');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
 
   const unstaged = status ? status.unstaged : [];
   const staged = status ? status.staged : [];
@@ -193,7 +217,8 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
             ))}
           </section>
         )}
-        <section className="flist grow-list">
+        <div className="lists" ref={listsRef}>
+        <section className="flist" style={{ flex: `${ratio} 1 0` }}>
           <header className="flist-head">
             <span>Unstaged</span>
             <span className="count">{unstaged.length}</span>
@@ -206,7 +231,8 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
           </header>
           <div className="flist-body">{unstaged.length ? fileList(unstaged, false) : <div className="flist-empty">{status ? 'No changes' : 'Loading…'}</div>}</div>
         </section>
-        <section className="flist grow-list">
+        <div className="split-handle" onPointerDown={startSplit} onDoubleClick={() => (setRatio(0.7), localStorage.setItem('vice-git:lists-ratio', '0.7'))} title="Drag to resize · double-click to reset" />
+        <section className="flist" style={{ flex: `${1 - ratio} 1 0` }}>
           <header className="flist-head">
             <span>Staged</span>
             <span className="count">{staged.length}</span>
@@ -219,6 +245,7 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
           </header>
           <div className="flist-body">{staged.length ? fileList(staged, true) : <div className="flist-empty">Stage files, hunks or lines to commit them</div>}</div>
         </section>
+        </div>
         <div className="commit-box">
           <input
             className="summary"

@@ -4,6 +4,7 @@ import './styles.css';
 import { api, on, setToast, toast, ago } from './api.js';
 import { Changes, StashView } from './changes.jsx';
 import { History } from './history.jsx';
+import { RepoPicker, Welcome } from './repos.jsx';
 
 // ------------------------------------------------------------------ small UI pieces
 
@@ -154,6 +155,7 @@ function App() {
   const [busy, setBusy] = useState(null); // { op, line }
   const [menu, setMenu] = useState(null);
   const [modal, setModal] = useState(null);
+  const [picker, setPicker] = useState(null); // { x, y } while the repository switcher is open
   const [toastMsg, setToastMsg] = useState(null);
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -286,6 +288,15 @@ function App() {
     op('Stash', () => api('stash', repo, { message: v.message, untracked: v.untracked }), { done: 'Stashed.' });
   };
   const undo = () => op('Undo', () => api('undo', repo), { done: (r) => `Undone: ${r.undone}` });
+  const addFolder = () => api('addRepo').then((r) => r && (loadState(), setRepo(r.path))).catch(() => {});
+  const initRepo = () => api('initRepo').then((r) => r && (loadState(), setRepo(r.path))).catch(() => {});
+  const cloneRepo = async () => {
+    const v = await ask({ title: 'Clone a repository', fields: [{ name: 'url', label: 'URL', placeholder: 'https://github.com/owner/repo.git' }], ok: 'Choose folder & clone' });
+    if (v && v.url.trim()) {
+      const r = await op('Clone', () => api('cloneRepo', v.url.trim()), { done: 'Cloned.' });
+      if (r) (loadState(), setRepo(r.path));
+    }
+  };
   const checkout = (name) => op('Switch', () => api('checkout', repo, name), { done: `Switched to ${name}.` });
 
   const branchMenu = (b, e) => {
@@ -440,13 +451,7 @@ function App() {
   return (
     <div className="app">
       <header className="toolbar">
-        <button className="repo-pick" onClick={(e) => setMenu({ x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().bottom + 4, title: 'Repositories', items: [...st.repos.map((r) => ({ label: r.name, hint: r.path === repo ? '✓' : '', run: () => setRepo(r.path) })), '-', { label: 'Add repository…', run: () => api('addRepo').then((r) => r && (loadState(), setRepo(r.path))) }, { label: 'Clone…', run: async () => {
-          const v = await ask({ title: 'Clone a repository', fields: [{ name: 'url', label: 'URL', placeholder: 'https://github.com/owner/repo.git' }], ok: 'Choose folder & clone' });
-          if (v && v.url.trim()) {
-            const r = await op('Clone', () => api('cloneRepo', v.url.trim()), { done: 'Cloned.' });
-            if (r) (loadState(), setRepo(r.path));
-          }
-        } }, { label: 'Create a new repository…', run: () => api('initRepo').then((r) => r && (loadState(), setRepo(r.path))) }, ...(repo ? ['-', { label: `Remove ${repoObj ? repoObj.name : ''} from the list`, run: () => api('removeRepo', repo).then(loadState) }] : [])] })}>
+        <button className="repo-pick" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPicker((v) => (v ? null : { x: r.left, y: r.bottom + 4 })); }} title="Switch repository">
           <span className="repo-icon"><Icon name="branch" size={13} /></span>
           <span className="repo-name">{repoObj ? repoObj.name : 'Add a repository'}</span>
           <Icon name="chev" size={13} />
@@ -511,31 +516,7 @@ function App() {
       </header>
 
       {!repo ? (
-        <div className="empty-app">
-          <div className="big-icon"><Icon name="branch" size={30} /></div>
-          <h1>Add a repository</h1>
-          <p>Pick a folder that is a git repository, clone one, or start a new one.</p>
-          <div className="row-gap center">
-            <button className="btn primary" onClick={() => api('addRepo').then((r) => r && (loadState(), setRepo(r.path)))}>
-              Add repository…
-            </button>
-            <button
-              className="btn"
-              onClick={async () => {
-                const v = await ask({ title: 'Clone a repository', fields: [{ name: 'url', label: 'URL', placeholder: 'https://github.com/owner/repo.git' }], ok: 'Choose folder & clone' });
-                if (v && v.url.trim()) {
-                  const r = await op('Clone', () => api('cloneRepo', v.url.trim()), { done: 'Cloned.' });
-                  if (r) (loadState(), setRepo(r.path));
-                }
-              }}
-            >
-              Clone…
-            </button>
-            <button className="btn" onClick={() => api('initRepo').then((r) => r && (loadState(), setRepo(r.path)))}>
-              New repository…
-            </button>
-          </div>
-        </div>
+        <Welcome onAdded={loadState} onPick={setRepo} onFolder={addFolder} onClone={cloneRepo} onInit={initRepo} />
       ) : (
         <div className="body">
           <aside className="side" style={{ width: sideW }}>
@@ -604,6 +585,20 @@ function App() {
       )}
 
       <Menu menu={menu} onClose={() => setMenu(null)} />
+      {picker && (
+        <RepoPicker
+          anchor={picker}
+          repos={st.repos}
+          current={repo}
+          onPick={setRepo}
+          onClose={() => setPicker(null)}
+          onAdded={loadState}
+          onRemove={(p) => api('removeRepo', p).then(loadState)}
+          onFolder={addFolder}
+          onClone={cloneRepo}
+          onInit={initRepo}
+        />
+      )}
       {modal && modal.kind === 'ask' && <AskModal {...modal} />}
       {toastMsg && <div className={`toast ${toastMsg.bad ? 'bad' : ''}`}>{toastMsg.text}</div>}
     </div>

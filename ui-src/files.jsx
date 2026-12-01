@@ -23,7 +23,11 @@ export function FileRow({ path, status, orig, selected, onClick, onDoubleClick, 
         {letter}
       </span>
       <span className="fname">{name}</span>
-      {dir && <span className="fdir">{dir}</span>}
+      {dir && (
+        <span className="fdir">
+          <bdi>{dir}</bdi>
+        </span>
+      )}
       {action}
     </div>
   );

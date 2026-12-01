@@ -257,3 +257,32 @@ test('parseDiff / buildPatch: an added file and "no newline" markers', () => {
 test.after(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('discover: repositories from other tools and folders (fake home), add them in one go', async () => {
+  const { discoverOptions } = require('../backend');
+  const fakeHome = path.join(root, 'home');
+  const appData = path.join(fakeHome, 'AppData', 'Roaming');
+  const local = path.join(fakeHome, 'AppData', 'Local');
+  const r1 = path.join(root, 'proj-one');
+  const r2 = path.join(fakeHome, 'Documents', 'GitHub', 'proj-two');
+  for (const r of [r1, r2]) {
+    fs.mkdirSync(r, { recursive: true });
+    git(r, 'init', '-q', '-b', 'main');
+  }
+  // VS Code's recent folders (a sub folder of the repo) and Claude Code's projects
+  fs.mkdirSync(path.join(appData, 'Code', 'User', 'globalStorage'), { recursive: true });
+  fs.writeFileSync(path.join(appData, 'Code', 'User', 'globalStorage', 'storage.json'), JSON.stringify({ openedPathsList: { entries: [{ folderUri: 'file:///' + path.join(r1, 'src').split(path.sep).join('/').replace(':', '%3A') }] } }));
+  fs.writeFileSync(path.join(fakeHome, '.claude.json'), JSON.stringify({ projects: { [r1]: {}, [path.join(root, 'not-a-repo')]: {} } }));
+  Object.assign(discoverOptions, { home: fakeHome, appData, localAppData: local, drives: [], includeTemp: true });
+  const list = await api.discover({ refresh: true });
+  const one = list.find((r) => r.path.toLowerCase() === r1.toLowerCase());
+  const two = list.find((r) => r.path.toLowerCase() === r2.toLowerCase());
+  assert.ok(one, 'found from VS Code / Claude');
+  assert.deepEqual(one.sources, ['Claude Code', 'VS Code']);
+  assert.ok(two, 'found on disk in Documents/GitHub');
+  assert.deepEqual(two.sources, ['On disk']);
+  assert.ok(!list.some((r) => r.path.toLowerCase() === repo.toLowerCase()), 'already added repos are not offered');
+  const added = await api.addRepos([r1, r2, path.join(root, 'gone')]);
+  assert.equal(added.length, 2);
+  assert.equal((await api.discover()).filter((r) => [r1, r2].map((x) => x.toLowerCase()).includes(r.path.toLowerCase())).length, 0);
+});

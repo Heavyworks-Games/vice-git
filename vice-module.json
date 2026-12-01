@@ -1,7 +1,7 @@
 {
   "id": "git",
   "name": "Git",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A visual git client: review changes and stage single lines, commit, see your branches as a graph, switch, merge, stash, resolve conflicts — and undo most of it.",
   "author": "HeavyWorks Games",
   "icon": "icon.svg",
@@ -9,6 +9,9 @@
   "backend": "backend.js",
   "ui": {
     "entry": "ui/index.html",
+    "title": "Git"
+  },
+  "titlebar": {
     "title": "Git"
   },
   "permissions": [

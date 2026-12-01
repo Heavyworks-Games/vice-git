@@ -8,9 +8,13 @@ const fs = require('fs');
 const path = require('path');
 const G = require('./lib/git');
 const { layout } = require('./lib/graph');
+const { discover } = require('./lib/discover');
 
 const MAX_DIFF_BYTES = 3 * 1024 * 1024;
 const MAX_UNDO = 30;
+let discoverCache = null;
+/** For tests: where discovery looks (a fake home, no disk scan). */
+const discoverOptions = {};
 
 // ------------------------------------------------------------------ settings / repos
 
@@ -196,6 +200,27 @@ const api = {
     if (fs.existsSync(target)) throw new Error(`${target} already exists`);
     await G.runProgress(dir, ['clone', '--progress', u, target], (line) => send('progress', { repo: target, op: 'Clone', line }));
     return addRepoAt(target);
+  },
+  /** Repositories found on this computer (other git clients' lists, editors, agents, usual folders) not added yet. */
+  async discover({ refresh = false } = {}) {
+    const now = Date.now();
+    if (refresh || !discoverCache || now - discoverCache.at > 120_000) {
+      discoverCache = { at: now, list: await discover(discoverOptions) };
+    }
+    const added = new Set(settings().repos.map((r) => path.normalize(r.path).toLowerCase()));
+    return discoverCache.list.filter((r) => !added.has(path.normalize(r.path).toLowerCase()));
+  },
+  /** Add several repositories at once (from the found list). */
+  async addRepos(paths) {
+    const added = [];
+    for (const p of Array.isArray(paths) ? paths : []) {
+      try {
+        added.push(await addRepoAt(p));
+      } catch {
+        /* moved / no longer a repo: skip */
+      }
+    }
+    return added;
   },
   removeRepo(p) {
     const s = settings();
@@ -762,4 +787,4 @@ ipcMain.handle('api', async (_event, method, ...args) => {
 
 app.on('before-quit', () => {});
 
-module.exports = { api, journals }; // for tests
+module.exports = { api, journals, discoverOptions }; // for tests

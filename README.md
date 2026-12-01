@@ -23,10 +23,14 @@ everything stays compatible with the command line, your editor and your agents.
 - **Undo** (Ctrl+Z): commit, amend, merge, pull, rebase, reset, cherry-pick, revert, branch create /
   delete / rename, tag create / delete, stash, stash drop, and discarded files or lines (they are
   backed up first). Undo restores the state before the operation.
-- Repositories: add any folder in one, clone, or create a new one. Open a terminal or the folder in
+- **Repositories are found for you**: the ones GitHub Desktop, VS Code / Cursor, Sourcetree, Fork,
+  GitKraken, Claude Code and Codex know about, plus a quick look through the usual project folders
+  and other drives. Pick them on first start (or *Add all*), or add one from the switcher with a
+  click; you can still add any folder, clone, or create a new one. Open a terminal or the folder in
   one click; open the remote (GitHub, GitLab, …) in the browser.
 
-Colors come from the Vice theme. Nothing runs in the background when the tab is closed.
+A **Git** button in Vice's title bar opens the tab. Drag the line between *Unstaged* and *Staged*
+to resize them. Colors come from the Vice theme. Nothing runs in the background when the tab is closed.
 
 ## Development
 
