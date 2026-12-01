@@ -5,6 +5,7 @@ import { api, on, setToast, toast, ago } from './api.js';
 import { Changes, StashView } from './changes.jsx';
 import { History } from './history.jsx';
 import { RepoPicker, Welcome } from './repos.jsx';
+import { webLinks } from './web.js';
 
 // ------------------------------------------------------------------ small UI pieces
 
@@ -299,6 +300,41 @@ function App() {
   };
   const checkout = (name) => op('Switch', () => api('checkout', repo, name), { done: `Switched to ${name}.` });
 
+  // ---- web pages of the remote (GitHub / GitLab / Bitbucket)
+  const mainRemote = refs && refs.remoteList ? refs.remoteList.find((r) => r.name === 'origin') || refs.remoteList[0] : null;
+  const web = mainRemote && mainRemote.web ? webLinks(mainRemote.web) : null;
+  /** { links, branch } for a remote-tracking name like origin/feature (null when it has no web page) */
+  const webOfRef = (ref) => {
+    const r = ref && refs && refs.remoteList ? refs.remoteList.find((x) => x.web && ref.startsWith(x.name + '/')) : null;
+    return r ? { links: webLinks(r.web), branch: ref.slice(r.name.length + 1) } : null;
+  };
+  const openWeb = (url) => url && api('openUrl', url).catch(() => {});
+  const curWeb = webOfRef(branch && branch.upstream);
+  // commits and files: the remote the current branch tracks, else origin
+  const siteLinks = (curWeb && curWeb.links) || web;
+  /** The current branch on the web (the repository when the branch is not published). */
+  const viewOnWeb = () => openWeb(curWeb ? curWeb.links.branch(curWeb.branch) : web && web.repo);
+  const webMenu = (x, y) => {
+    if (!web) return;
+    const L = siteLinks;
+    setMenu({
+      x,
+      y,
+      title: `On ${L.name}`,
+      items: [
+        { label: 'Repository', run: () => openWeb(L.repo) },
+        { label: curWeb ? `Branch ${curWeb.branch}` : 'This branch (not published yet)', disabled: !curWeb, run: () => openWeb(curWeb.links.branch(curWeb.branch)) },
+        { label: `${L.newPullLabel}…`, disabled: !curWeb, run: () => openWeb(curWeb.links.newPull(curWeb.branch)) },
+        '-',
+        { label: L.pullsLabel, run: () => openWeb(L.pulls) },
+        { label: 'Issues', run: () => openWeb(L.issues) },
+        ...(L.ci ? [{ label: L.ciLabel, run: () => openWeb(L.ci) }] : []),
+        '-',
+        { label: 'Copy link', run: () => navigator.clipboard.writeText(curWeb ? curWeb.links.branch(curWeb.branch) : L.repo).then(() => toast('Copied.')) },
+      ],
+    });
+  };
+
   const branchMenu = (b, e) => {
     e.preventDefault();
     const cur = refs && refs.head;
@@ -313,6 +349,15 @@ function App() {
         '-',
         { label: 'Show only this branch', run: () => setView({ kind: 'history', branch: b.name }) },
         { label: 'New branch from here', run: () => newBranch(b.name) },
+        ...(webOfRef(b.upstream)
+          ? (() => {
+              const w = webOfRef(b.upstream);
+              return [
+                { label: `View on ${w.links.name}`, run: () => openWeb(w.links.branch(w.branch)) },
+                { label: `${w.links.newPullLabel}…`, run: () => openWeb(w.links.newPull(w.branch)) },
+              ];
+            })()
+          : []),
         { label: 'Rename…', run: async () => {
             const v = await ask({ title: `Rename ${b.name}`, fields: [{ name: 'to', label: 'New name', value: b.name }], ok: 'Rename' });
             if (v && v.to.trim() && v.to.trim() !== b.name) op('Rename', () => api('renameBranch', repo, b.name, v.to.trim()));
@@ -334,6 +379,7 @@ function App() {
         { label: 'Check out (track)', run: () => checkout(rb.name) },
         { label: `Merge into ${(refs && refs.head) || 'current'}`, run: () => op('Merge', () => api('merge', repo, rb.name), { done: `Merged ${rb.name}.` }) },
         { label: 'Show only this branch', run: () => setView({ kind: 'history', branch: rb.name }) },
+        ...(webOfRef(rb.name) ? [{ label: `View on ${webOfRef(rb.name).links.name}`, run: () => openWeb(webOfRef(rb.name).links.branch(webOfRef(rb.name).branch)) }] : []),
         '-',
         { label: 'Delete on the remote…', danger: true, run: () => confirm({ title: `Delete ${rb.name} on the remote?`, body: 'Everyone loses this branch on the server. This cannot be undone from here.', ok: 'Delete', danger: true }).then((ok) => ok && op('Delete remote branch', () => api('deleteRemoteBranch', repo, rb.name))) },
       ],
@@ -365,24 +411,34 @@ function App() {
             if (v) op('Reset', () => api('resetTo', repo, c.hash, v.mode), { done: 'Reset.' });
           } },
         '-',
+        ...(siteLinks ? [{ label: `View on ${siteLinks.name}`, run: () => openWeb(siteLinks.commit(c.hash)) }] : []),
         { label: 'Copy SHA', run: () => navigator.clipboard.writeText(c.hash).then(() => toast('Copied.')) },
         { label: 'Copy message', run: () => navigator.clipboard.writeText(c.subject).then(() => toast('Copied.')) },
       ],
     });
   };
-  const fileMenu = (f, staged, e) => {
+  const fileMenu = (files, staged, e, acts) => {
+    const f = files[0];
+    const one = files.length === 1;
+    // a file that exists on the remote: not new, not only added in the index
+    const onSite = one && siteLinks && !f.untracked && !(staged && f.index === 'A');
     setMenu({
       x: e.clientX,
       y: e.clientY,
-      title: f.path.split('/').pop(),
+      title: one ? f.path.split('/').pop() : `${files.length} files`,
       items: [
-        { label: staged ? 'Unstage' : 'Stage', run: () => op(staged ? 'Unstage' : 'Stage', () => api(staged ? 'unstage' : 'stage', repo, [f.path]), { history: false }) },
-        ...(!staged ? [{ label: 'Discard changes…', danger: true, run: () => confirm({ title: `Discard changes in ${f.path}?`, body: 'A copy is kept, so Undo can bring them back.', ok: 'Discard', danger: true }).then((ok) => ok && op('Discard', () => api('discard', repo, [f.path]), { history: false })) }] : []),
+        { label: staged ? 'Unstage' : 'Stage', hint: one ? '' : `${files.length} files`, run: staged ? acts.unstage : acts.stage },
+        { label: one ? 'Discard changes…' : `Discard changes in ${files.length} files…`, danger: true, run: acts.discard },
         '-',
-        { label: 'Open', hint: st && st.editor ? 'in editor' : '', run: () => api('openFile', repo, f.path).catch(() => {}) },
-        { label: 'Show in folder', run: () => api('showInFolder', repo, f.path).catch(() => {}) },
-        { label: 'Copy path', run: () => navigator.clipboard.writeText(f.path) },
-        ...(f.untracked ? ['-', { label: `Ignore ${f.path.split('/').pop()}`, run: () => op('Ignore', () => api('ignore', repo, f.path), { history: false, done: 'Added to .gitignore.' }) }, { label: `Ignore all *.${f.path.split('.').pop()}`, run: () => op('Ignore', () => api('ignore', repo, `*.${f.path.split('.').pop()}`), { history: false, done: 'Added to .gitignore.' }) }] : []),
+        ...(one
+          ? [
+              { label: 'Open', hint: st && st.editor ? 'in editor' : '', run: () => api('openFile', repo, f.path).catch(() => {}) },
+              { label: 'Show in folder', run: () => api('showInFolder', repo, f.path).catch(() => {}) },
+            ]
+          : []),
+        ...(onSite ? [{ label: `View on ${siteLinks.name}`, run: () => openWeb(siteLinks.file(curWeb ? curWeb.branch : 'HEAD', f.orig && staged ? f.orig : f.path)) }] : []),
+        { label: one ? 'Copy path' : 'Copy paths', run: () => navigator.clipboard.writeText(files.map((x) => x.path).join('\n')) },
+        ...(one && f.untracked ? ['-', { label: `Ignore ${f.path.split('/').pop()}`, run: () => op('Ignore', () => api('ignore', repo, f.path), { history: false, done: 'Added to .gitignore.' }) }, { label: `Ignore all *.${f.path.split('.').pop()}`, run: () => op('Ignore', () => api('ignore', repo, `*.${f.path.split('.').pop()}`), { history: false, done: 'Added to .gitignore.' }) }] : []),
       ],
     });
   };
@@ -397,6 +453,9 @@ function App() {
       if (mod && e.key.toLowerCase() === 'z' && status && status.undo) {
         e.preventDefault();
         undo();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'g' && web) {
+        e.preventDefault();
+        viewOnWeb();
       } else if (mod && e.key === '1') {
         e.preventDefault();
         setView({ kind: 'changes' });
@@ -445,7 +504,6 @@ function App() {
     window.addEventListener('pointerup', up);
   };
 
-  const remoteWeb = refs && refs.remoteList && (refs.remoteList.find((r) => r.name === 'origin') || refs.remoteList[0]);
   const changeCount = status ? status.files.length : 0;
 
   return (
@@ -500,10 +558,16 @@ function App() {
         )}
         {repo && (
           <div className="tool-group">
-            {remoteWeb && remoteWeb.web && (
-              <button className="tool icon" title={`Open ${remoteWeb.web}`} onClick={() => api('openUrl', remoteWeb.web)}>
-                <Icon name="web" />
-              </button>
+            {web && (
+              <span className="split-tool">
+                <button className="tool" title={`${curWeb ? `Open ${curWeb.branch} on ${curWeb.links.name}` : `Open ${web.repo}`} (Ctrl+Shift+G)`} onClick={viewOnWeb} onContextMenu={(e) => (e.preventDefault(), webMenu(e.clientX, e.clientY))}>
+                  <Icon name="web" />
+                  <span>View on {siteLinks.name}</span>
+                </button>
+                <button className="tool icon caret" title={`More on ${siteLinks.name}: pull requests, issues…`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); webMenu(r.right - 220, r.bottom + 4); }}>
+                  <Icon name="chev" size={12} />
+                </button>
+              </span>
             )}
             <button className="tool icon" title="Open a terminal here" onClick={() => api('openTerminal', repo)}>
               <Icon name="terminal" />
@@ -576,7 +640,7 @@ function App() {
           </aside>
           <main className="main">
             {view.kind === 'changes' && <Changes repo={repo} status={status} refresh={() => refreshAll(true)} confirm={confirm} onFileMenu={fileMenu} />}
-            {view.kind === 'history' && <History repo={repo} refreshKey={historyKey} onMenu={commitMenu} headSha={refs && refs.headSha} branch={view.branch} ask={ask} />}
+            {view.kind === 'history' && <History repo={repo} refreshKey={historyKey} onMenu={commitMenu} headSha={refs && refs.headSha} branch={view.branch} ask={ask} site={siteLinks} />}
             {view.kind === 'stash' && refs && refs.stashes.some((s) => s.sha === view.stash.sha) && (
               <StashView repo={repo} stash={refs.stashes.find((s) => s.sha === view.stash.sha)} confirm={confirm} refresh={(leave) => (refreshAll(true), leave && setView({ kind: 'changes' }))} />
             )}

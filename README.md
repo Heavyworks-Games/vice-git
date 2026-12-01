@@ -10,6 +10,12 @@ everything stays compatible with the command line, your editor and your agents.
 - **Local changes**: unstaged / staged files; a diff with word-level highlights, unified or split.
   Stage or discard a **whole file, a hunk, or single lines** (click, shift-click or drag over lines).
   Double-click a file to stage / unstage it.
+- **Filter and select several files**: type in the filter box (Ctrl+F) to narrow the lists; Ctrl+click,
+  Shift+click, Ctrl+A or Shift+arrows select several files, then Stage / Unstage (Space) or Discard
+  (Delete) them together. Each list also has *Stage all* / *Discard all* (or *… shown* while filtering).
+  Discarding a staged file throws away its staged changes too; new files are deleted; Undo brings it all back.
+- **View on GitHub** (Ctrl+Shift+G): the current branch on GitHub / GitLab / Bitbucket; its menu opens the
+  repository, pull requests, issues, Actions or a new pull request. Commits, files and branches have it too.
 - **Commit**: summary + description, amend (pre-filled), Commit & Push. Ctrl+Enter commits.
 - **History**: every branch as a colored lane graph with branch / tag labels; search messages; click a
   commit for its details, files and diff. Right-click: new branch or tag here, check out, cherry-pick,
@@ -27,7 +33,7 @@ everything stays compatible with the command line, your editor and your agents.
   GitKraken, Claude Code and Codex know about, plus a quick look through the usual project folders
   and other drives. Pick them on first start (or *Add all*), or add one from the switcher with a
   click; you can still add any folder, clone, or create a new one. Open a terminal or the folder in
-  one click; open the remote (GitHub, GitLab, …) in the browser.
+  one click.
 
 A **Git** button in Vice's title bar opens the tab. Drag the line between *Unstaged* and *Staged*
 to resize them. Colors come from the Vice theme. Nothing runs in the background when the tab is closed.

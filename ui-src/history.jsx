@@ -52,7 +52,7 @@ function RefPills({ refs }) {
  * The history: a virtualized commit list with the lane graph, and the selected commit's details.
  * props: repo, refreshKey, onMenu(commit, event), headSha, branch (filter), onOpenFile
  */
-export function History({ repo, refreshKey, onMenu, headSha, branch, ask }) {
+export function History({ repo, refreshKey, onMenu, headSha, branch, ask, site }) {
   const [log, setLog] = useState(null);
   const [limit, setLimit] = useState(400);
   const [query, setQuery] = useState('');
@@ -227,6 +227,11 @@ export function History({ repo, refreshKey, onMenu, headSha, branch, ask }) {
                           </button>
                         ))}
                       </span>
+                    )}
+                    {site && (
+                      <button className="web-link" title={site.commit(info.hash)} onClick={() => api('openUrl', site.commit(info.hash)).catch(() => {})}>
+                        View on {site.name} ↗
+                      </button>
                     )}
                     {info.stat && (
                       <span className="stat">

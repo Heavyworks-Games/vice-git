@@ -286,3 +286,50 @@ test('discover: repositories from other tools and folders (fake home), add them 
   assert.equal(added.length, 2);
   assert.equal((await api.discover()).filter((r) => [r1, r2].map((x) => x.toLowerCase()).includes(r.path.toLowerCase())).length, 0);
 });
+
+test('discard several files at once, staged ones too (renames bring the old file back); Undo restores', async () => {
+  const r2 = path.join(root, 'bulk');
+  fs.mkdirSync(r2, { recursive: true });
+  const w = (rel, text) => (fs.mkdirSync(path.dirname(path.join(r2, rel)), { recursive: true }), fs.writeFileSync(path.join(r2, rel), text));
+  const rd = (rel) => fs.readFileSync(path.join(r2, rel), 'utf8');
+  git(r2, 'init', '-q', '-b', 'main');
+  git(r2, 'config', 'core.autocrlf', 'false');
+  w('one.txt', 'one\n');
+  w('two.txt', 'two\n');
+  w('old.txt', 'old\n');
+  git(r2, 'add', '-A');
+  git(r2, 'commit', '-q', '-m', 'base');
+  await api.addRepo(r2);
+  // unstaged: two edits and a new file, discarded together
+  w('one.txt', 'ONE\n');
+  w('two.txt', 'TWO\n');
+  w('fresh.txt', 'fresh\n');
+  await api.discard(r2, ['one.txt', 'two.txt', 'fresh.txt']);
+  assert.equal(rd('one.txt'), 'one\n');
+  assert.equal(rd('two.txt'), 'two\n');
+  assert.ok(!fs.existsSync(path.join(r2, 'fresh.txt')));
+  assert.equal((await api.status(r2)).files.length, 0);
+  await api.undo(r2);
+  assert.equal(rd('one.txt'), 'ONE\n');
+  assert.equal(rd('fresh.txt'), 'fresh\n');
+  await api.discard(r2, ['one.txt', 'two.txt', 'fresh.txt']);
+  // staged: an edit (with more edits on disk), a new file and a rename
+  w('one.txt', 'staged\n');
+  w('added.txt', 'added\n');
+  git(r2, 'add', 'one.txt', 'added.txt');
+  git(r2, 'mv', 'old.txt', 'moved.txt');
+  w('one.txt', 'staged and more\n');
+  const st = await api.status(r2);
+  const ren = st.staged.find((f) => f.path === 'moved.txt');
+  assert.equal(ren.orig, 'old.txt');
+  await api.discard(r2, ['one.txt', 'added.txt', 'moved.txt', 'old.txt'], { staged: true });
+  assert.equal(rd('one.txt'), 'one\n');
+  assert.equal(rd('old.txt'), 'old\n');
+  assert.ok(!fs.existsSync(path.join(r2, 'added.txt')));
+  assert.ok(!fs.existsSync(path.join(r2, 'moved.txt')));
+  assert.equal((await api.status(r2)).files.length, 0, 'clean after discarding staged files');
+  await api.undo(r2);
+  assert.equal(rd('one.txt'), 'staged and more\n');
+  assert.equal(rd('added.txt'), 'added\n');
+  assert.equal(rd('moved.txt'), 'old\n');
+});

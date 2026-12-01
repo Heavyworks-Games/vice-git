@@ -293,13 +293,23 @@ const api = {
     }
     return true;
   },
-  /** Throw away working-tree changes of files (kept in a backup; Undo brings them back). */
-  async discard(p, files) {
+  /**
+   * Throw away working-tree changes of files (kept in a backup; Undo brings them back).
+   * opts.staged: their staged changes go too (unstaged first, then discarded; new files are deleted).
+   */
+  async discard(p, files, opts = {}) {
     const repo = repoPath(p);
-    const list = (Array.isArray(files) ? files : [files]).map(String);
+    const list = [...new Set((Array.isArray(files) ? files : [files]).map(String))];
+    if (!list.length) return { backup: null };
+    if (opts && opts.staged) {
+      if (await headSha(repo)) await G.run(repo, ['restore', '--staged', '--', ...list]);
+      else await G.run(repo, ['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', ...list]);
+    }
     const st = await G.status(repo);
     const untracked = new Set(st.files.filter((f) => f.untracked).map((f) => f.path));
-    const tracked = list.filter((f) => !untracked.has(f));
+    // only paths git still sees as changed (a staged new file deleted on disk is simply gone now)
+    const changed = new Set(st.files.filter((f) => !f.untracked).map((f) => f.path));
+    const tracked = list.filter((f) => !untracked.has(f) && changed.has(f));
     const removed = list.filter((f) => untracked.has(f) || [...untracked].some((u) => u.startsWith(f.replace(/\/?$/, '/'))));
     const dir = backupDir(repo);
     let patch = '';

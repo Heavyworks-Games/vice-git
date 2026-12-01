@@ -48,6 +48,28 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
   const staged = status ? status.staged : [];
   const conflicts = status ? status.conflicts : [];
 
+  // filter: every word must appear in the path
+  const [query, setQuery] = useState('');
+  const filterRef = useRef(null);
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (f) => terms.every((t) => f.path.toLowerCase().includes(t) || (f.orig || '').toLowerCase().includes(t));
+  const vUnstaged = terms.length ? unstaged.filter(matches) : unstaged;
+  const vStaged = terms.length ? staged.filter(matches) : staged;
+  const vConflicts = terms.length ? conflicts.filter(matches) : conflicts;
+  const total = unstaged.length + staged.length + conflicts.length;
+  const shown = vUnstaged.length + vStaged.length + vConflicts.length;
+
+  // multi-selection inside one list (the list of `sel`): Ctrl+click, Shift+click, Ctrl+A, Shift+arrows
+  const [picked, setPicked] = useState(() => new Set());
+  const anchor = useRef(null);
+  const inList = (isStaged) => !!sel && !sel.conflict && !!sel.staged === isStaged;
+  const pickedIn = (isStaged) => (inList(isStaged) ? (isStaged ? vStaged : vUnstaged).filter((f) => picked.has(f.path)) : []);
+  /** The files a row action works on: the whole selection when the row is part of it. */
+  const targets = (f, isStaged) => {
+    const many = pickedIn(isStaged);
+    return many.length > 1 && many.some((x) => x.path === f.path) ? many : [f];
+  };
+
   // keep a selection that still exists; else pick the first file
   useEffect(() => {
     if (!status) return;
@@ -55,7 +77,55 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
     if (exists) return;
     const first = conflicts[0] ? { path: conflicts[0].path, conflict: true } : unstaged[0] ? { path: unstaged[0].path, staged: false } : staged[0] ? { path: staged[0].path, staged: true } : null;
     setSel(first);
+    setPicked(new Set(first ? [first.path] : []));
+    anchor.current = first ? first.path : null;
   }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pick = (e, f, isStaged, visible) => {
+    const paths = visible.map((x) => x.path);
+    const same = inList(isStaged);
+    if ((e.ctrlKey || e.metaKey) && same) {
+      const next = new Set(picked);
+      if (next.has(f.path) && next.size > 1) {
+        next.delete(f.path);
+        if (sel.path === f.path) setSel({ path: paths.filter((x) => next.has(x)).pop() || [...next].pop(), staged: isStaged });
+      } else {
+        next.add(f.path);
+        setSel({ path: f.path, staged: isStaged });
+      }
+      anchor.current = f.path;
+      setPicked(next);
+      return;
+    }
+    if (e.shiftKey && same && anchor.current && paths.includes(anchor.current)) {
+      const a = paths.indexOf(anchor.current);
+      const b = paths.indexOf(f.path);
+      setPicked(new Set(paths.slice(Math.min(a, b), Math.max(a, b) + 1)));
+      setSel({ path: f.path, staged: isStaged });
+      return;
+    }
+    anchor.current = f.path;
+    setPicked(new Set([f.path]));
+    setSel({ path: f.path, staged: isStaged });
+  };
+
+  // keep the focused row in view while moving with the keyboard
+  useEffect(() => {
+    const el = listsRef.current && listsRef.current.querySelector('.frow.cur');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
+
+  // Ctrl+F: filter the changed files
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        filterRef.current && (filterRef.current.focus(), filterRef.current.select());
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // load the diff of the selected file (again when the status changes)
   useEffect(() => {
@@ -79,11 +149,57 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
     refresh();
   };
 
-  const stageFile = (f) => run(() => api('stage', repo, [f.path]));
-  const unstageFile = (f) => run(() => api('unstage', repo, [f.path]));
-  const discardFile = async (f) => {
-    if (!(await confirm({ title: `Discard changes in ${f.path.split('/').pop()}?`, body: 'A copy is kept, so Undo can bring them back.', ok: 'Discard', danger: true }))) return;
-    run(() => api('discard', repo, [f.path]));
+  // a staged rename also carries its old path (so the old file comes back)
+  const pathsOf = (files, withOrig) => files.flatMap((f) => (withOrig && f.orig ? [f.path, f.orig] : [f.path]));
+  const stageFiles = (files) => files.length && run(() => api('stage', repo, pathsOf(files, false)));
+  const unstageFiles = (files) => files.length && run(() => api('unstage', repo, pathsOf(files, true)));
+  const stageFile = (f) => stageFiles([f]);
+  const unstageFile = (f) => unstageFiles([f]);
+  const discardFiles = async (files, isStaged) => {
+    if (!files.length) return;
+    const one = files.length === 1;
+    const names = files.slice(0, 6).map((f) => f.path.split('/').pop()).join(', ') + (files.length > 6 ? ` and ${files.length - 6} more` : '');
+    const added = files.some((f) => f.untracked || (isStaged && f.index === 'A'));
+    const ok = await confirm({
+      title: one ? `Discard changes in ${names}?` : `Discard changes in ${files.length} files?`,
+      body: `${one ? '' : `${names}. `}${isStaged ? 'Staged changes go too. ' : ''}${added ? 'New files are deleted. ' : ''}A copy is kept, so Undo brings everything back.`,
+      ok: one ? 'Discard' : `Discard ${files.length} files`,
+      danger: true,
+    });
+    if (!ok) return;
+    run(() => api('discard', repo, pathsOf(files, isStaged), { staged: isStaged }));
+  };
+
+  // keyboard in a list: arrows move (Shift extends), Ctrl+A all, Space/Enter stage or unstage,
+  // Delete discards, Esc keeps only the focused file
+  const onListKey = (e, visible, isStaged) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      if (!visible.length) return;
+      setPicked(new Set(visible.map((f) => f.path)));
+      if (!inList(isStaged) || !visible.some((f) => f.path === sel.path)) setSel({ path: visible[0].path, staged: isStaged });
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!visible.length) return;
+      const i = inList(isStaged) ? visible.findIndex((f) => f.path === sel.path) : -1;
+      const n = visible[Math.max(0, Math.min(visible.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))];
+      pick({ shiftKey: e.shiftKey && i >= 0 }, n, isStaged, visible);
+      return;
+    }
+    const files = pickedIn(isStaged);
+    if (!files.length) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      isStaged ? unstageFiles(files) : stageFiles(files);
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      discardFiles(files, isStaged);
+    } else if (e.key === 'Escape' && files.length > 1) {
+      setPicked(new Set([sel.path]));
+    }
   };
 
   const onHunk = (action, hi) => {
@@ -142,35 +258,94 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
 
   const op = status && status.operation;
   const branch = status && status.branch;
-  const fileList = (list, isStaged) =>
-    list.map((f) => (
-      <FileRow
-        key={(isStaged ? 's:' : 'u:') + f.path}
-        path={f.path}
-        orig={f.orig}
-        status={statusOf(f, isStaged)}
-        selected={sel && !sel.conflict && sel.path === f.path && !!sel.staged === isStaged}
-        onClick={() => setSel({ path: f.path, staged: isStaged })}
-        onDoubleClick={() => (isStaged ? unstageFile(f) : stageFile(f))}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setSel({ path: f.path, staged: isStaged });
-          onFileMenu(f, isStaged, e);
-        }}
-        action={
-          <span className="row-actions">
-            {!isStaged && (
-              <button className="ra danger" title="Discard changes" onClick={(e) => (e.stopPropagation(), discardFile(f))}>
+  const fileList = (list, isStaged) => {
+    const many = pickedIn(isStaged).length > 1;
+    return list.map((f) => {
+      const cur = inList(isStaged) && sel.path === f.path;
+      const isPicked = inList(isStaged) && picked.has(f.path);
+      const label = (verb) => {
+        const n = targets(f, isStaged).length;
+        return n > 1 ? `${verb} ${n} selected files` : verb;
+      };
+      return (
+        <FileRow
+          key={(isStaged ? 's:' : 'u:') + f.path}
+          path={f.path}
+          orig={f.orig}
+          status={statusOf(f, isStaged)}
+          selected={isPicked}
+          className={`${cur ? 'cur' : ''} ${cur && many ? 'cur-many' : ''}`}
+          onClick={(e) => pick(e, f, isStaged, list)}
+          onDoubleClick={(e) => !(e.ctrlKey || e.metaKey || e.shiftKey) && (isStaged ? unstageFile(f) : stageFile(f))}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            if (!isPicked) pick({}, f, isStaged, list);
+            const files = isPicked ? targets(f, isStaged) : [f];
+            onFileMenu(files, isStaged, e, {
+              stage: () => stageFiles(files),
+              unstage: () => unstageFiles(files),
+              discard: () => discardFiles(files, isStaged),
+            });
+          }}
+          action={
+            <span className="row-actions">
+              <button className="ra danger" title={label(isStaged ? 'Discard (staged too)' : 'Discard changes')} onClick={(e) => (e.stopPropagation(), discardFiles(targets(f, isStaged), isStaged))}>
                 ↺
               </button>
-            )}
-            <button className="ra" title={isStaged ? 'Unstage' : 'Stage'} onClick={(e) => (e.stopPropagation(), isStaged ? unstageFile(f) : stageFile(f))}>
-              {isStaged ? '−' : '+'}
-            </button>
-          </span>
-        }
-      />
-    ));
+              <button className="ra" title={label(isStaged ? 'Unstage' : 'Stage')} onClick={(e) => (e.stopPropagation(), isStaged ? unstageFiles(targets(f, isStaged)) : stageFiles(targets(f, isStaged)))}>
+                {isStaged ? '−' : '+'}
+              </button>
+            </span>
+          }
+        />
+      );
+    });
+  };
+
+  // header actions: the selection when several files are picked, else everything shown
+  const listHead = (title, all, visible, isStaged) => {
+    const many = pickedIn(isStaged);
+    const filtered = terms.length > 0 && visible.length !== all.length;
+    // several picked: the header itself turns into the selection bar (rows never move)
+    if (many.length > 1)
+      return (
+        <header className="flist-head picking">
+          <span className="pick-count">{many.length} selected</span>
+          <span className="grow" />
+          <button className="btn xs" onClick={() => (isStaged ? unstageFiles(many) : stageFiles(many))} title="Space">
+            {isStaged ? 'Unstage' : 'Stage'}
+          </button>
+          <button className="btn xs danger" onClick={() => discardFiles(many, isStaged)} title="Delete">
+            Discard
+          </button>
+          <button className="ra" title="Clear selection (Esc)" onClick={() => setPicked(new Set([sel.path]))}>
+            ×
+          </button>
+        </header>
+      );
+    return (
+      <>
+        <header className="flist-head" title="Ctrl+click or Shift+click to select several files">
+          <span>{title}</span>
+          <span className="count">{filtered ? `${visible.length}/${all.length}` : all.length}</span>
+          <span className="grow" />
+          {visible.length > 0 && (
+            <>
+              <button className="link-btn danger" title={filtered ? 'Discard the changes of the files shown' : `Discard every ${isStaged ? 'staged' : 'unstaged'} change`} onClick={() => discardFiles(visible, isStaged)}>
+                {filtered ? 'Discard shown' : 'Discard all'}
+              </button>
+              <button
+                className="link-btn"
+                onClick={() => (filtered ? (isStaged ? unstageFiles(visible) : stageFiles(visible)) : run(() => api(isStaged ? 'unstageAll' : 'stageAll', repo)))}
+              >
+                {isStaged ? (filtered ? 'Unstage shown' : 'Unstage all') : filtered ? 'Stage shown' : 'Stage all'}
+              </button>
+            </>
+          )}
+        </header>
+      </>
+    );
+  };
 
   return (
     <div className="changes">
@@ -190,13 +365,44 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
             </div>
           </div>
         )}
-        {conflicts.length > 0 && (
+        {total > 0 && (
+          <div className="ch-filter">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              ref={filterRef}
+              placeholder="Filter changed files (Ctrl+F)"
+              value={query}
+              spellCheck={false}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') (setQuery(''), e.currentTarget.blur());
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  const body = listsRef.current && listsRef.current.querySelector('.flist-body');
+                  body && body.focus();
+                }
+              }}
+            />
+            {query && (
+              <>
+                <span className="ch-filter-count">{shown}/{total}</span>
+                <button className="ra" title="Clear (Esc)" onClick={() => setQuery('')}>
+                  ×
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {vConflicts.length > 0 && (
           <section className="flist">
             <header className="flist-head conflict">
               <span>Conflicts</span>
-              <span className="count">{conflicts.length}</span>
+              <span className="count">{vConflicts.length}</span>
             </header>
-            {conflicts.map((f) => (
+            {vConflicts.map((f) => (
               <FileRow
                 key={'c:' + f.path}
                 path={f.path}
@@ -219,31 +425,17 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
         )}
         <div className="lists" ref={listsRef}>
         <section className="flist" style={{ flex: `${ratio} 1 0` }}>
-          <header className="flist-head">
-            <span>Unstaged</span>
-            <span className="count">{unstaged.length}</span>
-            <span className="grow" />
-            {unstaged.length > 0 && (
-              <button className="link-btn" onClick={() => run(() => api('stageAll', repo))}>
-                Stage all
-              </button>
-            )}
-          </header>
-          <div className="flist-body">{unstaged.length ? fileList(unstaged, false) : <div className="flist-empty">{status ? 'No changes' : 'Loading…'}</div>}</div>
+          {listHead('Unstaged', unstaged, vUnstaged, false)}
+          <div className="flist-body" tabIndex={0} onKeyDown={(e) => onListKey(e, vUnstaged, false)}>
+            {vUnstaged.length ? fileList(vUnstaged, false) : <div className="flist-empty">{!status ? 'Loading…' : unstaged.length ? 'No file matches the filter' : 'No changes'}</div>}
+          </div>
         </section>
         <div className="split-handle" onPointerDown={startSplit} onDoubleClick={() => (setRatio(0.7), localStorage.setItem('vice-git:lists-ratio', '0.7'))} title="Drag to resize · double-click to reset" />
         <section className="flist" style={{ flex: `${1 - ratio} 1 0` }}>
-          <header className="flist-head">
-            <span>Staged</span>
-            <span className="count">{staged.length}</span>
-            <span className="grow" />
-            {staged.length > 0 && (
-              <button className="link-btn" onClick={() => run(() => api('unstageAll', repo))}>
-                Unstage all
-              </button>
-            )}
-          </header>
-          <div className="flist-body">{staged.length ? fileList(staged, true) : <div className="flist-empty">Stage files, hunks or lines to commit them</div>}</div>
+          {listHead('Staged', staged, vStaged, true)}
+          <div className="flist-body" tabIndex={0} onKeyDown={(e) => onListKey(e, vStaged, true)}>
+            {vStaged.length ? fileList(vStaged, true) : <div className="flist-empty">{staged.length ? 'No file matches the filter' : 'Stage files, hunks or lines to commit them'}</div>}
+          </div>
         </section>
         </div>
         <div className="commit-box">
@@ -277,6 +469,7 @@ export function Changes({ repo, status, refresh, confirm, onFileMenu }) {
             <div className="diff-bar">
               <span className="diff-path">{sel.path}</span>
               <span className={`badge ${sel.staged ? 'staged' : sel.conflict ? 'conflict' : 'unstaged'}`}>{sel.conflict ? 'conflict' : sel.staged ? 'staged' : 'unstaged'}</span>
+              {!sel.conflict && pickedIn(!!sel.staged).length > 1 && <span className="muted sel-note">{pickedIn(!!sel.staged).length} files selected</span>}
               <span className="grow" />
               <button className={`seg ${!split ? 'on' : ''}`} onClick={() => (setSplit(false), localStorage.setItem('vice-git:split', '0'))}>
                 Unified

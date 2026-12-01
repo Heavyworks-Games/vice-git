@@ -12,13 +12,13 @@ const STATUS = {
 };
 
 /** A file in a list: status badge, file name, folder (dimmed), optional hover action. */
-export function FileRow({ path, status, orig, selected, onClick, onDoubleClick, action, onContextMenu }) {
+export function FileRow({ path, status, orig, selected, onClick, onDoubleClick, action, onContextMenu, className = '' }) {
   const [letter, label, cls] = STATUS[status] || [status, status, 'st-m'];
   const i = path.lastIndexOf('/');
   const name = path.slice(i + 1);
   const dir = i > 0 ? path.slice(0, i) : '';
   return (
-    <div className={`frow ${selected ? 'sel' : ''}`} onClick={onClick} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} title={orig ? `${orig} → ${path}` : path}>
+    <div className={`frow ${selected ? 'sel' : ''} ${className}`} onClick={onClick} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} title={orig ? `${orig} → ${path}` : path}>
       <span className={`st ${cls}`} title={label}>
         {letter}
       </span>
