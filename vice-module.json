@@ -1,13 +1,14 @@
 {
   "id": "git",
   "name": "Git",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A visual git client: review changes and stage single lines, commit, see your branches as a graph, switch, merge, stash, resolve conflicts — and undo most of it.",
   "author": "HeavyWorks Games",
   "icon": "icon.svg",
   "repository": "https://github.com/Heavyworks-Games/vice-git",
   "backend": "backend.js",
   "ui": {
+    "multiInstance": true,
     "entry": "ui/index.html",
     "title": "Git"
   },
